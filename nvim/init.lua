@@ -14,6 +14,7 @@ opt.laststatus    = 3                                       -- Single global sta
 opt.linebreak     = true                                    -- Wrap at word boundaries
 opt.scrolloff     = 15                                      -- Keep context around cursor
 opt.showcmd       = false                                   -- Don't show pending commands
+opt.showmode      = false                                   -- Don't show mode in the command line
 opt.signcolumn    = "yes"                                   -- Always show sign column
 opt.smartcase     = true                                    -- Case-sensitive if search has uppercase
 opt.splitbelow    = true                                    -- Horizontal splits below
@@ -27,12 +28,25 @@ vim.keymap.set("i", "jk", "<esc>", { silent = true })
 vim.keymap.set("n", "<BS>", "<cmd>nohlsearch<cr>", { silent = true })
 vim.keymap.set("n", "<F2>", "<cmd>edit " .. vim.fn.fnameescape(vim.fn.stdpath("config") .. "/init.lua") .. "<cr>", { silent = true })
 
+vim.keymap.set("n", "<C-h>", "<C-w>h", { silent = true })
+vim.keymap.set("n", "<C-j>", "<C-w>j", { silent = true })
+vim.keymap.set("n", "<C-k>", "<C-w>k", { silent = true })
+vim.keymap.set("n", "<C-l>", "<C-w>l", { silent = true })
+
 -- ╭────────────────────────────────────────────────────────────────────────╮
 -- │                                PACKAGES                                │
 -- ╰────────────────────────────────────────────────────────────────────────╯
 
 vim.pack.add({
   { src = "https://github.com/catppuccin/nvim", name = "catppuccin" },
+  { src = "https://github.com/HiPhish/rainbow-delimiters.nvim", name = "rainbow-delimiters" },
+  { src = "https://github.com/nvim-mini/mini.pairs", name = "mini.pairs" },
+})
+
+require("mini.pairs").setup()
+
+require("catppuccin").setup({
+  integrations = { rainbow_delimiters = true },
 })
 
 vim.cmd.colorscheme("catppuccin-nvim")
@@ -57,13 +71,67 @@ vim.lsp.config("lua_ls", {
 
 vim.lsp.enable("lua_ls")
 
+local scheme_ls_dir = vim.fn.stdpath("cache") .. "/scheme-langserver"
+vim.fn.mkdir(scheme_ls_dir, "p")
+
+vim.lsp.config("scheme_langserver", {
+  cmd = {
+    "scheme-langserver",
+    "-l", scheme_ls_dir .. "/langserver.log",
+    "-f", ".scm,.ss,.sls,.sld,.sps",
+  },
+  filetypes = { "scheme" },
+  root_dir = function(bufnr, on_dir)
+    local file = vim.api.nvim_buf_get_name(bufnr)
+    local root = vim.fs.root(bufnr, { "Akku.manifest", ".git" })
+    on_dir(root or (file ~= "" and vim.fs.dirname(file)) or vim.uv.cwd())
+  end,
+})
+
+vim.lsp.enable("scheme_langserver")
 
 -- Built-in LSP completion (no plugin)
 vim.api.nvim_create_autocmd("LspAttach", {
   callback = function(args)
     local client = vim.lsp.get_client_by_id(args.data.client_id)
     if client and client:supports_method("textDocument/completion") then
-      vim.lsp.completion.enable(true, client.id, args.buf, { autotrigger = true })
+      local provider = client.server_capabilities.completionProvider
+      if provider and (not provider.triggerCharacters or #provider.triggerCharacters == 0) then
+        -- Server offers no trigger characters: trigger manually after a 3+ char identifier prefix.
+        vim.lsp.completion.enable(true, client.id, args.buf, {
+          autotrigger = false,
+          -- scheme-langserver omits completion item kinds; hide Neovim's "Unknown" fallback.
+          convert = function(item)
+            if item.kind == nil then return { kind = "" } end
+          end,
+        })
+        local timer = assert(vim.uv.new_timer())
+        vim.api.nvim_create_autocmd({ "InsertCharPre", "InsertLeave", "BufWipeout" }, {
+          buffer = args.buf,
+          callback = function(ev)
+            if ev.event == "BufWipeout" then
+              timer:stop()
+              if not timer:is_closing() then timer:close() end
+            elseif ev.event == "InsertLeave" then
+              timer:stop()
+            else
+              if vim.fn.pumvisible() ~= 0 then return end
+              local col = vim.api.nvim_win_get_cursor(0)[2]
+              local line = vim.api.nvim_get_current_line()
+              local prefix = (line:sub(1, col) .. vim.v.char):match("[%w!$%%&*+%-%./:<=>?@%^_~]+$") or ""
+              if #prefix < 3 then return end
+              timer:stop()
+              timer:start(25, 0, vim.schedule_wrap(function()
+                if not timer:is_closing() and vim.fn.mode():sub(1, 1) == "i" and vim.fn.pumvisible() == 0 then
+                  vim.lsp.completion.get()
+                end
+              end))
+            end
+          end,
+        })
+      else
+        vim.lsp.completion.enable(true, client.id, args.buf, { autotrigger = true })
+      end
     end
   end,
 })
@@ -76,6 +144,29 @@ vim.api.nvim_create_autocmd("LspAttach", {
 vim.api.nvim_create_autocmd("FileType", {
   callback = function(args)
     pcall(vim.treesitter.start, args.buf)
+  end,
+})
+
+-- Scheme: R6RS library/program extensions
+vim.filetype.add({
+  extension = { sls = "scheme", sps = "scheme" },
+})
+
+-- Scheme: extra lispwords and Tree-sitter folding
+vim.api.nvim_create_autocmd("FileType", {
+  pattern = "scheme",
+  callback = function()
+    vim.opt_local.lispwords:append({
+      "library", "import", "export", "case-lambda", "syntax-case",
+      "with-syntax", "cond-expand", "define-property", "let*-syntax", "module",
+    })
+    vim.wo.foldmethod = "expr"
+    vim.wo.foldexpr = "v:lua.vim.treesitter.foldexpr()"
+    vim.wo.foldlevel = 99
+
+    -- Scheme uses ' and ` as expression prefixes, not paired delimiters
+    vim.api.nvim_buf_set_keymap(0, "i", "'", "'", { noremap = true })
+    vim.api.nvim_buf_set_keymap(0, "i", "`", "`", { noremap = true })
   end,
 })
 
