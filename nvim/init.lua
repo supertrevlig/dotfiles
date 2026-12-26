@@ -24,6 +24,8 @@ opt.undofile      = true                                    -- Persistent undo
 opt.updatetime    = 250                                     -- Faster CursorHold / swap writes
 opt.winborder     = "single"                                -- Border for floating windows
 
+vim.g.maplocalleader = ","                                 -- Local mapping prefix
+
 vim.keymap.set("i", "jk", "<esc>", { silent = true })
 vim.keymap.set("n", "<BS>", "<cmd>nohlsearch<cr>", { silent = true })
 vim.keymap.set("n", "<F2>", "<cmd>edit " .. vim.fn.fnameescape(vim.fn.stdpath("config") .. "/init.lua") .. "<cr>", { silent = true })
@@ -41,15 +43,38 @@ vim.pack.add({
   { src = "https://github.com/catppuccin/nvim", name = "catppuccin" },
   { src = "https://github.com/HiPhish/rainbow-delimiters.nvim", name = "rainbow-delimiters" },
   { src = "https://github.com/nvim-mini/mini.pairs", name = "mini.pairs" },
+  { src = "https://github.com/julienvincent/nvim-paredit", name = "nvim-paredit" },
+  { src = "https://github.com/Olical/conjure", name = "conjure" },
 })
 
 require("mini.pairs").setup()
+require("nvim-paredit").setup()
+
+-- Conjure: Chez Scheme REPL
+vim.g["conjure#client#scheme#stdio#command"] = "scheme"
+vim.g["conjure#client#scheme#stdio#prompt_pattern"] = ">+ "
+vim.g["conjure#client#scheme#stdio#value_prefix_pattern"] = false
+vim.g["conjure#client#scheme#stdio#enable_completions"] = false -- use scheme_langserver LSP completion instead
 
 require("catppuccin").setup({
   integrations = { rainbow_delimiters = true },
 })
 
 vim.cmd.colorscheme("catppuccin-nvim")
+
+-- Scheme builtins, keywords and numbers use the normal text colour
+local function scheme_highlights()
+  vim.api.nvim_set_hl(0, "@function.builtin.scheme", { link = "Normal" })
+  vim.api.nvim_set_hl(0, "@keyword.scheme", { link = "Normal" })
+  vim.api.nvim_set_hl(0, "@number.scheme", { link = "Normal" })
+end
+
+vim.api.nvim_create_autocmd("ColorScheme", {
+  group = vim.api.nvim_create_augroup("scheme_highlights", { clear = true }),
+  callback = scheme_highlights,
+})
+
+scheme_highlights()
 
 -- ╭────────────────────────────────────────────────────────────────────────╮
 -- │                                  LSP                                   │
